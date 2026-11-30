@@ -23,6 +23,8 @@ the official example (docs.strix.ai/integrations/github-actions).
       `--scope-mode full` (today `auto` diffs a manual run against `dev`).
 - [x] 3. Strix's console output into `strix_runs/console.log` (tee); the PR comment and the
       step summary name a provider refusal as such, not as "did not complete".
+      Refusals are counted: a refused sub-agent leaves the scan going with less coverage
+      (exit 0/2 stand, a warning beside them); the root agent's refusal stops it (exit 1).
 - [ ] 4. Checked: YAML parses, `bash -n`, the comment script compiles, the step run with a
       fake `strix` (refusal, findings on a PR, clean). Open: actionlint (not allowed here),
       a manual run (`gh workflow run`) on GitHub.

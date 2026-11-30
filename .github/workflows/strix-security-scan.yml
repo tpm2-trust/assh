@@ -62,8 +62,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
         # Exit 0: no vulnerabilities, 1: error, 2: vulnerabilities found;
-        # anything but 0 fails the job. A provider's content filter ends
-        # Strix with exit 1 (ModelRefusalError): reported as a refusal.
+        # anything but 0 fails the job. A provider's content filter
+        # (ModelRefusalError) fails one agent: the scan goes on with less
+        # coverage, or ends with exit 1 when it was the root agent.
         run: |
           set -o pipefail
           mkdir -p strix_runs
@@ -75,17 +76,20 @@ jobs:
           code=0
           strix -n -t ./ --scan-mode "$SCAN_MODE" "${scope[@]}" 2>&1 |
             tee strix_runs/console.log || code=$?
-          refusal=false
-          if grep -q 'ModelRefusalError' strix_runs/console.log; then
-            refusal=true
-          fi
+          refusals=$(grep -c 'agents\.exceptions\.ModelRefusalError' \
+            strix_runs/console.log || true)
           echo "exit=$code" >> "$GITHUB_OUTPUT"
-          echo "refusal=$refusal" >> "$GITHUB_OUTPUT"
+          echo "refusals=$refusals" >> "$GITHUB_OUTPUT"
           {
             echo "## Strix: exit $code"
-            if [ "$refusal" = true ]; then
+            if [ "$refusals" -gt 0 ]; then
               echo
-              echo "The model's provider refused (content filter)."
+              echo "The model's provider refused $refusals time(s) (content filter):"
+              if [ "$code" = 1 ]; then
+                echo "the scan stopped."
+              else
+                echo "those agents failed, the result covers less than the scan mode."
+              fi
               echo "Set STRIX_LLM to a model that allows security testing."
             fi
             if [ "$code" = 1 ]; then
@@ -111,18 +115,14 @@ jobs:
         uses: actions/github-script@v9
         env:
           SCAN_EXIT: ${{ steps.scan.outputs.exit }}
-          SCAN_REFUSAL: ${{ steps.scan.outputs.refusal }}
+          SCAN_REFUSALS: ${{ steps.scan.outputs.refusals }}
         with:
           script: |
             const fs = require('fs');
 
             let comment = '## 🔒 Strix AI Penetration Test Results\n\n';
 
-            if (process.env.SCAN_REFUSAL === 'true') {
-              comment += '⚠️ The model\'s provider refused (content filter); ';
-              comment += 'the scan did not complete. ';
-              comment += 'Set STRIX_LLM to a model that allows security testing.\n';
-            } else switch (process.env.SCAN_EXIT) {
+            switch (process.env.SCAN_EXIT) {
               case '0':
                 comment += '✅ No vulnerabilities found.\n';
                 break;
@@ -133,6 +133,15 @@ jobs:
               default:
                 comment += '⚠️ The scan did not complete. ';
                 comment += 'Check the workflow logs.\n';
+            }
+            const refusals = Number(process.env.SCAN_REFUSALS || 0);
+            if (refusals > 0) {
+              comment += `\n⚠️ The model's provider refused ${refusals} time(s) `;
+              comment += '(content filter): ';
+              comment += process.env.SCAN_EXIT === '1'
+                ? 'the scan stopped. '
+                : 'those agents failed, the result covers less than the scan mode. ';
+              comment += 'Set STRIX_LLM to a model that allows security testing.\n';
             }
             if (!fs.existsSync('strix_runs')) {
               comment += '\nNo results directory was written.\n';
