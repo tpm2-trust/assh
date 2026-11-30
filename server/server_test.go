@@ -74,6 +74,12 @@ type testServer struct {
 // them from sessions).
 func start(t *testing.T, handle func(*Session)) *testServer {
 	t.Helper()
+	return startLimits(t, handle, Limits{})
+}
+
+// startLimits is start with the limits of unfinished logins.
+func startLimits(t *testing.T, handle func(*Session), lim Limits) *testServer {
+	t.Helper()
 	hk, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	host, _ := ssh.NewSignerFromSigner(hk)
 	ck, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -96,6 +102,7 @@ func start(t *testing.T, handle func(*Session)) *testServer {
 		Log:            ts.log.add,
 		Name:           "test",
 		Notice:         "nothing runs here",
+		Limits:         lim,
 	})
 	if err != nil {
 		t.Fatal(err)

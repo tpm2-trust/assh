@@ -1,11 +1,13 @@
 package config
 
 import (
+	"github.com/tpm2-trust/assh/server"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tpm2-trust/assh/hostkey"
 )
@@ -153,6 +155,35 @@ func TestMatch(t *testing.T) {
 		f(&d)
 		if _, err := d.Match(ca); err == nil || !strings.Contains(err.Error(), "create the CA again") {
 			t.Errorf("%v", err)
+		}
+	}
+}
+
+func TestLimitKeys(t *testing.T) {
+	c, err := Parse([]byte("ASSH_MAX_STARTUPS=3:50:6\nASSH_STARTUPS_PER_SOURCE=1\nASSH_KEX_TIMEOUT=5s\nASSH_LOGIN_TIMEOUT=1m\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := server.Limits{Startups: server.Startups{Start: 3, Rate: 50, Full: 6}, PerSource: 1, Exchange: 5 * time.Second, Login: time.Minute}
+	if c.Limits != want {
+		t.Fatalf("%+v", c.Limits)
+	}
+	lines := map[string]string{}
+	for _, l := range c.Lines() {
+		lines[l[0]] = l[1]
+	}
+	if lines["ASSH_MAX_STARTUPS"] != "3:50:6" || lines["ASSH_STARTUPS_PER_SOURCE"] != "1" || lines["ASSH_KEX_TIMEOUT"] != "5s" || lines["ASSH_LOGIN_TIMEOUT"] != "1m0s" {
+		t.Fatalf("lines %v", lines)
+	}
+	for _, l := range Default().Lines() {
+		if strings.Contains(l[0], "STARTUPS") || strings.Contains(l[0], "TIMEOUT") {
+			t.Fatalf("a default written: %v", l)
+		}
+	}
+	for _, bad := range []string{"ASSH_MAX_STARTUPS=9:30:8", "ASSH_STARTUPS_PER_SOURCE=0", "ASSH_KEX_TIMEOUT=0s", "ASSH_LOGIN_TIMEOUT=x",
+		"ASSH_KEX_TIMEOUT=1m\nASSH_LOGIN_TIMEOUT=10s"} {
+		if _, err := Parse([]byte(bad + "\n")); err == nil {
+			t.Errorf("%q accepted", bad)
 		}
 	}
 }

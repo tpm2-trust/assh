@@ -20,9 +20,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tpm2-trust/assh/hostkey"
 	"github.com/tpm2-trust/assh/sandbox"
+	"github.com/tpm2-trust/assh/server"
 )
 
 // DefaultPath is where the assh command looks when no --config is given.
@@ -58,6 +60,10 @@ type Config struct {
 	Socket         string // ASSH_SOCKET
 	// ASSH_CHILD_UIDS: where the unprivileged half's uid is chosen from
 	ChildUIDs sandbox.UIDRange
+	// ASSH_MAX_STARTUPS (start:rate:full), ASSH_STARTUPS_PER_SOURCE,
+	// ASSH_KEX_TIMEOUT, ASSH_LOGIN_TIMEOUT: what connections that have not
+	// logged in yet get
+	Limits server.Limits
 
 	AgentDir string // ASSH_AGENT_DIR
 	AgentUID int    // ASSH_AGENT_UID
@@ -83,6 +89,7 @@ func Default() Config {
 		KeyID:       "assh",
 		Listen:      ":22",
 		ChildUIDs:   sandbox.DefaultUIDs,
+		Limits:      server.DefaultLimits(),
 		AgentDir:    "/run/assh",
 		Set:         map[string]bool{},
 	}
@@ -214,6 +221,17 @@ func (c *Config) set(key, val string) error {
 		c.Socket = val
 	case "ASSH_CHILD_UIDS":
 		c.ChildUIDs, err = sandbox.ParseUIDRange(val)
+	case "ASSH_MAX_STARTUPS":
+		c.Limits.Startups, err = server.ParseStartups(val)
+	case "ASSH_STARTUPS_PER_SOURCE":
+		c.Limits.PerSource, err = strconv.Atoi(val)
+		if err == nil && c.Limits.PerSource < 1 {
+			err = errors.New("at least 1")
+		}
+	case "ASSH_KEX_TIMEOUT":
+		c.Limits.Exchange, err = positiveDuration(val)
+	case "ASSH_LOGIN_TIMEOUT":
+		c.Limits.Login, err = positiveDuration(val)
 	case "ASSH_AGENT_DIR":
 		c.AgentDir, err = nonEmpty(val)
 	case "ASSH_AGENT_UID":
@@ -229,6 +247,9 @@ func (c *Config) set(key, val string) error {
 
 // check is what one line cannot tell.
 func (c *Config) check() error {
+	if err := c.Limits.Check(); err != nil {
+		return fmt.Errorf("ASSH_KEX_TIMEOUT, ASSH_LOGIN_TIMEOUT: %w", err)
+	}
 	if n := btoi(c.Authority != "") + btoi(c.AuthTPM) + btoi(c.AuthOnce); n > 1 {
 		return errors.New("ASSH_AUTHORITY, ASSH_AUTHORITY_TPM=yes and ASSH_AUTHORITY_ONCE=yes: the authority is one of them")
 	}
@@ -339,6 +360,10 @@ func (c Config) Lines() [][2]string {
 	add("ASSH_USER", c.User, "", false)
 	add("ASSH_SOCKET", c.Socket, "", false)
 	add("ASSH_CHILD_UIDS", c.ChildUIDs.String(), d.ChildUIDs.String(), false)
+	add("ASSH_MAX_STARTUPS", c.Limits.Startups.String(), d.Limits.Startups.String(), false)
+	add("ASSH_STARTUPS_PER_SOURCE", strconv.Itoa(c.Limits.PerSource), strconv.Itoa(d.Limits.PerSource), false)
+	add("ASSH_KEX_TIMEOUT", c.Limits.Exchange.String(), d.Limits.Exchange.String(), false)
+	add("ASSH_LOGIN_TIMEOUT", c.Limits.Login.String(), d.Limits.Login.String(), false)
 	add("ASSH_AGENT_DIR", c.AgentDir, d.AgentDir, false)
 	add("ASSH_AGENT_UID", strconv.Itoa(c.AgentUID), "0", false)
 	return out
@@ -482,4 +507,13 @@ func (c Config) Match(ca *hostkey.CA) (changed bool, err error) {
 	return !slices.EqualFunc(old, ca.Slots, func(a, b hostkey.Slot) bool {
 		return a.Number == b.Number && slices.Equal(a.PCRs, b.PCRs)
 	}), nil
+}
+
+// positiveDuration is a Go duration above zero (10s, 1m30s).
+func positiveDuration(val string) (time.Duration, error) {
+	d, err := time.ParseDuration(val)
+	if err == nil && d <= 0 {
+		err = errors.New("above zero")
+	}
+	return d, err
 }

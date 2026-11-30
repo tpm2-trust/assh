@@ -671,8 +671,14 @@ warns in the log and still serves. It
 holds no host key - every signature is asked over the control socket - and
 runs nothing: a login's shell becomes one end of a socket pair that it
 relays. A compromise of the SSH code gets what a login gets, and no key.
-At most 8 connections that have not logged in, 30 seconds each, and 8
-sessions at once.
+Connections that have not logged in yet are limited so that no one host
+keeps the others out: at most 2 from one source (an IPv4 address, an IPv6
+/64); from 4 unfinished logins on, a new connection is dropped with a
+probability of 30 %, rising to all at 8 (OpenSSH's `MaxStartups 4:30:8`);
+10 seconds for the key exchange, 30 for the login. All four are keys in
+assh.conf. 8 sessions at once. What the unprivileged half reports - with a
+client's login name in it - is logged with every control character
+escaped: no client forges a log line or reaches a terminal.
 
 ## assh.conf: every setting in one file
 
@@ -706,6 +712,8 @@ ASSH_PRINCIPALS=host.example,192.0.2.10
 | `ASSH_STATE` | `--state` | the command's own |
 | `ASSH_LISTEN`, `ASSH_AUTHORIZED_KEYS`, `ASSH_USER`, `ASSH_SOCKET` | `serve --listen`, `--authorized-keys`, `--user`, `--socket` | `:22` |
 | `ASSH_CHILD_UIDS` | `serve --child-uids` | `0x7FFE0000-0x7FFEFFFF` |
+| `ASSH_MAX_STARTUPS`, `ASSH_STARTUPS_PER_SOURCE` | `serve --max-startups` (`start:rate:full`, or one number), `--startups-per-source` | `4:30:8`, `2` |
+| `ASSH_KEX_TIMEOUT`, `ASSH_LOGIN_TIMEOUT` | `serve --kex-timeout`, `--login-timeout` (Go durations) | `10s`, `30s` |
 | `ASSH_AGENT_DIR`, `ASSH_AGENT_UID` | `agent --dir`, `--uid` | `/run/assh`, `0` |
 
 Nothing in it is secret, and nothing in it is trusted: it says what the
