@@ -48,8 +48,10 @@ type Header struct {
 	Rows   int    `json:"rows,omitempty"`
 }
 
-func serveCommand(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+func serveCommand(args []string) (err error) {
+	g := guardCA(args)
+	defer g.finish(&err)
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	cfg, err := commandConfig(fs, args)
 	if err != nil {
 		return err
@@ -61,7 +63,21 @@ func serveCommand(args []string) error {
 	socket := fs.String("socket", cfg.Socket, "hand each session to the program listening on this Unix socket")
 	childUIDs := fs.String("child-uids", cfg.ChildUIDs.String(), "the range the unprivileged half's uid is chosen from: one no user, group or process has")
 	userName := fs.String("user", cfg.User, "run the command as this user (default: as assh runs)")
-	fs.Parse(args)
+	lim := cfg.Limits
+	fs.Func("max-startups", "unfinished logins: start:rate:full, from start on a share of new ones dropped, rising to all at full (OpenSSH's MaxStartups; default "+lim.Startups.String()+")", func(v string) (err error) {
+		lim.Startups, err = server.ParseStartups(v)
+		return err
+	})
+	fs.IntVar(&lim.PerSource, "startups-per-source", lim.PerSource, "unfinished logins of one source: an IPv4 address, an IPv6 /64")
+	fs.DurationVar(&lim.Exchange, "kex-timeout", lim.Exchange, "the time for the version and the key exchange")
+	fs.DurationVar(&lim.Login, "login-timeout", lim.Login, "the time from the connection to the login")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	g.setPath(h.tpm)
+	if err := lim.Check(); err != nil {
+		return err
+	}
 	command := fs.Args()
 	if (*socket == "") == (len(command) == 0) {
 		return errors.New("serve needs a command (after --) or --socket, one of them")
@@ -90,7 +106,7 @@ func serveCommand(args []string) error {
 	if h.state != "" {
 		os.MkdirAll(filepath.Dir(h.state), 0o755)
 	}
-	hk, err := h.issue(logger)
+	hk, err := h.issue(g, logger)
 	if err != nil {
 		return err
 	}
@@ -122,6 +138,7 @@ func serveCommand(args []string) error {
 		Command:        childCommand,
 		Session:        session,
 		Log:            logger,
+		Limits:         lim,
 	})
 	if err != nil {
 		return err
@@ -164,8 +181,10 @@ func forward(s *server.Session, path string) {
 	io.Copy(s, c)
 }
 
-func agentCommand(args []string) error {
-	fs := flag.NewFlagSet("agent", flag.ExitOnError)
+func agentCommand(args []string) (err error) {
+	g := guardCA(args)
+	defer g.finish(&err)
+	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
 	cfg, err := commandConfig(fs, args)
 	if err != nil {
 		return err
@@ -174,14 +193,17 @@ func agentCommand(args []string) error {
 	h.add(fs, cfg, "")
 	dir := fs.String("dir", cfg.AgentDir, "where the socket, the public key and the certificate go")
 	uid := fs.Int("uid", cfg.AgentUID, "the only user answered (sshd: root)")
-	fs.Parse(args)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	g.setPath(h.tpm)
 	if h.state == "" {
 		h.state = filepath.Join(*dir, "agent.pcrs.json")
 	}
 	if err := os.MkdirAll(*dir, 0o755); err != nil {
 		return err
 	}
-	hk, err := h.issue(logger)
+	hk, err := h.issue(g, logger)
 	if err != nil {
 		return err
 	}

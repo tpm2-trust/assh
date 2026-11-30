@@ -37,13 +37,9 @@ import (
 	"github.com/tpm2-trust/assh/sandbox"
 )
 
-// Limits of the unprivileged half: connections that have not logged in
-// yet, how long they get for it, and sessions at once.
-const (
-	preAuthMax   = 8
-	preAuthLimit = 30 * time.Second
-	sessionMax   = 8
-)
+// sessionMax is how many sessions the unprivileged half serves at once;
+// the connections that have not logged in yet are Options.Limits'.
+const sessionMax = 8
 
 // ChildMain is the unprivileged half. The program that uses this package
 // calls it when it is started as Options.Command starts it, and exits
@@ -106,12 +102,14 @@ func sandboxSelf() (string, error) {
 
 // child is the SSH side of the unprivileged half.
 type child struct {
-	ctl     *conn
-	config  *ssh.ServerConfig
-	name    string
-	notice  string
-	preAuth chan struct{} // a slot per connection that has not logged in
-	slots   chan struct{} // a slot per session
+	ctl      *conn
+	config   *ssh.ServerConfig
+	name     string
+	notice   string
+	gate     *gate // the connections that have not logged in
+	lim      Limits
+	starting sync.Map      // remote address -> *unfinished, until the login
+	slots    chan struct{} // a slot per session
 
 	mu       sync.Mutex
 	nextID   uint64
@@ -133,8 +131,15 @@ func newChild(ctl *conn, init msg) (*child, error) {
 			allowed[string(k.Marshal())] = true
 		}
 	}
+	lim := DefaultLimits()
+	if init.Limits != nil {
+		lim = init.Limits.withDefaults()
+	}
+	if err := lim.Check(); err != nil {
+		return nil, fmt.Errorf("limits from the server: %w", err)
+	}
 	s := &child{ctl: ctl, name: init.Name, notice: init.Notice, pending: map[uint64]chan msg{},
-		preAuth: make(chan struct{}, preAuthMax), slots: make(chan struct{}, sessionMax)}
+		gate: newGate(lim), lim: lim, slots: make(chan struct{}, sessionMax)}
 	s.config = &ssh.ServerConfig{
 		ServerVersion: init.Version,
 		MaxAuthTries:  6,
@@ -142,12 +147,14 @@ func newChild(ctl *conn, init msg) (*child, error) {
 		// login's Permissions carry its fingerprint, never a key kept from
 		// an earlier call (CVE-2024-45337).
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			s.exchanged(meta)
 			if !allowed[string(key.Marshal())] {
 				return nil, errors.New("not an authorized key")
 			}
 			return &ssh.Permissions{Extensions: map[string]string{"key": ssh.FingerprintSHA256(key)}}, nil
 		},
 		AuthLogCallback: func(meta ssh.ConnMetadata, method string, err error) {
+			s.exchanged(meta)
 			if err != nil && method != "none" {
 				s.log(fmt.Sprintf("refused %s login of %s from %s", method, meta.User(), meta.RemoteAddr()))
 			}
@@ -158,6 +165,22 @@ func newChild(ctl *conn, init msg) (*child, error) {
 }
 
 func (s *child) log(text string) { s.ctl.send(msg{T: "log", Text: text}, -1) }
+
+// unfinished is a connection that has not logged in yet.
+type unfinished struct {
+	c     net.Conn
+	start time.Time
+	once  sync.Once
+}
+
+// exchanged is the first authentication callback of a connection: its key
+// exchange is done, and it gets the rest of the login's time.
+func (s *child) exchanged(meta ssh.ConnMetadata) {
+	if v, ok := s.starting.Load(meta.RemoteAddr().String()); ok {
+		u := v.(*unfinished)
+		u.once.Do(func() { u.c.SetDeadline(u.start.Add(s.lim.Login)) })
+	}
+}
 
 // control reads the server's answers. When the server closes the socket
 // this half stops: no new connection, the sessions' relays finish (the
@@ -243,13 +266,12 @@ func (s *child) accept(ln net.Listener) {
 			c.Close()
 			continue
 		}
-		select {
-		case s.preAuth <- struct{}{}:
-		default:
-			c.Close() // too many at once that have not logged in
+		release, ok := s.gate.admit(c.RemoteAddr())
+		if !ok {
+			c.Close() // too many that have not logged in, at all or from there
 			continue
 		}
-		go s.serve(c)
+		go s.serve(c, release)
 	}
 }
 
@@ -263,11 +285,15 @@ func (l login) String() string {
 }
 
 // serve is one connection: the login, then its channels.
-func (s *child) serve(c net.Conn) {
+func (s *child) serve(c net.Conn, release func()) {
 	s.log(fmt.Sprintf("connection from %s", c.RemoteAddr()))
-	c.SetDeadline(time.Now().Add(preAuthLimit))
+	u := &unfinished{c: c, start: time.Now()}
+	key := c.RemoteAddr().String()
+	s.starting.Store(key, u)
+	c.SetDeadline(u.start.Add(s.lim.Exchange))
 	sc, chans, reqs, err := ssh.NewServerConn(c, s.config)
-	<-s.preAuth
+	s.starting.Delete(key)
+	release()
 	if err != nil {
 		c.Close()
 		return

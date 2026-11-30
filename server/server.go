@@ -66,13 +66,16 @@ type Options struct {
 	UID        uint32
 	UIDs       sandbox.UIDRange // zero: sandbox.DefaultUIDs
 	UIDLockDir string           // "": sandbox.DefaultLockDir
+	// Limits are what the connections that have not logged in yet get;
+	// zero fields are DefaultLimits'.
+	Limits Limits
 }
 
 // Session is a login's interactive session: what is typed comes in, what
 // is written goes to the client's terminal. Closing it ends the session.
 type Session struct {
 	net.Conn
-	User   string // the login name the client gave
+	User   string // the login name the client gave, as it gave it: String escapes it
 	Key    string // the SHA256 fingerprint of the key it logged in with
 	Remote string // its address
 	Term   string // the terminal's TERM, "" when the client asked for none
@@ -84,7 +87,7 @@ type Session struct {
 
 // String is who logged in, for a log.
 func (s *Session) String() string {
-	return fmt.Sprintf("%s from %s, key %s", s.User, s.Remote, s.Key)
+	return fmt.Sprintf("%s from %s, key %s", quoteName(s.User), clean(s.Remote), clean(s.Key))
 }
 
 // Resized gives the terminal's new size, columns and rows, each time the
@@ -237,8 +240,9 @@ func Start(o Options) (*Server, error) {
 
 	ready := make(chan string, 1)
 	go s.serve(ready)
+	lim := o.Limits.withDefaults()
 	init := msg{T: "init", HostKey: o.HostKey.PublicKey().Marshal(), AuthorizedKeys: o.AuthorizedKeys,
-		Version: o.Version, Name: o.Name, Notice: o.Notice}
+		Version: o.Version, Name: o.Name, Notice: o.Notice, Limits: &lim}
 	if ms, ok := o.HostKey.(ssh.MultiAlgorithmSigner); ok {
 		init.Algorithms = ms.Algorithms()
 	} else {
@@ -273,9 +277,9 @@ func (s *Server) serve(ready chan<- string) {
 		}
 		switch m.T {
 		case "ready":
-			ready <- m.Text
+			ready <- clean(m.Text)
 		case "log":
-			s.opts.Log(m.Text)
+			s.opts.Log(clean(m.Text)) // the half is not trusted
 		case "sign":
 			s.ctl.send(s.sign(m), -1)
 		case "session":

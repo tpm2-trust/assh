@@ -19,7 +19,7 @@ who enrols a client from that line trusts root's key.
 - Test: a file with another P-256 public key is refused; `ca show` on a swapped blob says
   it does not load.
 
-### P2-7: one host locks out SSH before login
+### ~~P2-7: one host locks out SSH before login~~ (done: `server.Limits`, assh.conf's `ASSH_MAX_STARTUPS`, `ASSH_STARTUPS_PER_SOURCE`, `ASSH_KEX_TIMEOUT`, `ASSH_LOGIN_TIMEOUT`)
 
 `server/child.go:42-43,245-249`: 8 pre-login connections in all, 30 s each, no limit per
 source.
@@ -174,7 +174,7 @@ SystemCallFilter=@system-service
 - The state file: written with `O_EXCL` (the boot's first start), no stat-then-write.
 - Tests: a symlink at `--digest` is not followed; a world-writable `--dir` is refused.
 
-### P3-18: log injection from the client
+### ~~P3-18: log injection from the client~~ (done: the parent escapes the half's text, `Session.String` quotes the name)
 
 `server/child.go:151,282,331,337`, `server/server.go:254`, `cmd/assh/serve.go:100`.
 

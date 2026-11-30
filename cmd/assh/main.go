@@ -139,6 +139,9 @@ func main() {
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0) // the usage is printed
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "assh:", err)
 		os.Exit(1)
@@ -1138,24 +1141,25 @@ func (h *hostKeyFlags) add(fs *flag.FlagSet, cfg config.Config, defaultState str
 // the CA is closed on every way out - a host key made, an error at any
 // step - so that no failure leaves the CA signing for the rest of the boot:
 // an approval for the state recorded is made afterwards, and takes effect
-// at the next boot.
-func (h *hostKeyFlags) issue(log func(string)) (hk *hostkey.HostKey, err error) {
+// at the next boot. g is the caller's guard (guardCA): it closes on a
+// signal until this close has run, and on every way out before the TPM
+// is open.
+func (h *hostKeyFlags) issue(g *caGuard, log func(string)) (hk *hostkey.HostKey, err error) {
 	if err := hostkey.NoDump(); err != nil {
 		log("this process can be dumped: " + err.Error())
 	}
+	g.setPath(h.tpm)
 	open := openTPM(h.tpm)
-	// A signal from here until the close below has run closes the CA too:
-	// its default action would end the process without the defers.
-	guard := hostkey.CloseOnSignal(open, log)
-	defer guard.Stop()
 	tpm, err := waitTPM(h.tpm, open, log)
 	if err != nil {
 		return nil, err
 	}
-	tpm = guard.TPM(tpm)
+	tpm = g.signal.TPM(tpm)
 	defer tpm.Close()
 	defer func() {
-		if cerr := closeCA(tpm, log); cerr != nil {
+		cerr := closeCA(tpm, log)
+		g.issued()
+		if cerr != nil {
 			hk, err = nil, errors.Join(err, cerr)
 		}
 	}()

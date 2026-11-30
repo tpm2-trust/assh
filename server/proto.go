@@ -44,6 +44,7 @@ type msg struct {
 	Version        string   `json:"version,omitempty"`
 	Name           string   `json:"name,omitempty"`
 	Notice         string   `json:"notice,omitempty"`
+	Limits         *Limits  `json:"limits,omitempty"`
 }
 
 // conn is the control socket, with messages and descriptors.

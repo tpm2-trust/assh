@@ -1,3 +1,94 @@
+# PLAN: Strix's findings in aSSH (`fix/strix-findings`)
+
+Status: **implemented** on `fix/strix-findings`; open: kira's `make test-all` and safearch's
+`tests/run.sh` against the pin (step 11).
+
+## Goal
+
+Three findings of the Strix scans (assh run 46507066832; the copies in safearch's 46511759480
+and kira's 46523925177), all in current `dev` (fc4a0f6):
+
+1. **MEDIUM: an early failure of `serve` leaves the CA open.** `serve` (and `agent` outside its
+   unit) returns before `h.issue` on a missing or empty `authorized_keys`, an unknown `--user`,
+   an `assh.conf` that does not parse, a bad `--listen` value's checks; `flag.ExitOnError` exits
+   the process on an unknown flag. The close (`CloseOnSignal`, the deferred `closeCA`) exists
+   only inside `issue`: PCR 15 stays open for the boot, and a later `serve` in the same boot
+   gets its host key certified (shown on swtpm). Breaks "every way out of `agent`/`serve`
+   closes it".
+2. **MEDIUM: one host locks out SSH before login (TODO-SEC P2-7).** 8 pre-login slots for
+   everyone, 30 s each, no limit per source (`server/child.go:43-44, 247, 268`).
+3. **MEDIUM: log injection from the client (TODO-SEC P3-18).** The login name (and channel and
+   request types) go into the log raw: `\n` forges lines, `\x1b[` reaches a terminal
+   (`child.go:152, 278, 283, 332, 338`; `server.go:278` passes the child's text on;
+   `Session.String`, `cmd/assh/serve.go` "session of"). kira's boot log shows it
+   (`sshscreen`).
+
+## Steps
+
+The close (1):
+
+- [x] 1. `serve` and `agent` take the close from their first line: the TPM's path is resolved
+      first (`--tpm` from the arguments, else assh.conf, else the default - as `close` does, an
+      assh.conf that does not parse still gives a path), `hostkey.CloseOnSignal` starts there,
+      and a deferred close runs on every way out unless `issue`'s own close has run. `issue`
+      takes the guard from its caller instead of starting one.
+- [x] 2. Their flags parse with `flag.ContinueOnError`: an unknown flag (and `-h`) is an
+      error returned through the close, not `os.Exit`.
+- [x] 3. Tests in `cmd/assh/close_test.go` (swtpm, `TestClosedOnError`'s harness): `serve` with
+      a missing and an empty `authorized_keys`, an unknown flag, an unknown `--user`, an
+      assh.conf that does not parse; `agent` with an unknown flag - each leaves the CA closed.
+
+Pre-login (2), as TODO-SEC P2-7 proposes:
+
+- [x] 4. At most 2 pre-login connections per source (IPv4 address, IPv6 /64).
+- [x] 5. From 4 of 8 pre-login connections on, a new one is dropped with a probability rising
+      to 1 at 8 (OpenSSH's `MaxStartups 4:30:8`).
+- [x] 6. 10 s for the version and key exchange, 30 s from the start for the login: the
+      deadline is moved when the first authentication callback runs (the key exchange is done
+      by then).
+- [x] 7. Tests in `server`: 8 idle connections from one address leave a login from another
+      possible; a third pre-login connection from one source is closed; an idle connection
+      that never finishes the key exchange is closed after 10 s (the limit a var for the test).
+
+The log (3), as TODO-SEC P3-18 proposes:
+
+- [x] 8. The parent writes the child's text through one function (`server`, unexported) that
+      escapes every control character and every non-printable rune (`\n`, `\x1b`, ...) and
+      keeps the rest: the child is untrusted, so the parent does it, for every "log" message.
+      `Session.String` quotes the user name (`strconv.Quote` when it needs it): kira's and
+      `serve`'s "session of" lines.
+- [x] 9. Tests: a login name with `\n` and `\x1b[` comes out escaped in `Options.Log`, and in
+      `Session.String`.
+
+Then:
+
+- [x] 10. TODO-SEC.md: P2-7 and P3-18 done; README if it states the limits.
+- [ ] 11. aSSH's tests (`go test ./...`, swtpm); kira's `make test-all` against it (`go.work`);
+      `../pin assh`; safearch's `tests/run.sh`.
+
+## What breaks
+
+Nothing to redo. `serve`/`agent` with a bad flag exit with 1 (an error, after the close)
+instead of 2; `-h` closes the CA too (with no TPM at the path, it waits up to a minute for one,
+as every start does). A host gets at most 2 unfinished logins at once, and 10 s for the key
+exchange. Log lines show control characters escaped.
+
+## Decisions
+
+- `-h` of `serve`/`agent` closes as every other way out (the owner); it exits 0.
+- The limits are keys in assh.conf (the owner): `ASSH_MAX_STARTUPS` (`4:30:8`),
+  `ASSH_STARTUPS_PER_SOURCE` (`2`), `ASSH_KEX_TIMEOUT` (`10s`), `ASSH_LOGIN_TIMEOUT` (`30s`);
+  `serve --max-startups`, `--startups-per-source`, `--kex-timeout`, `--login-timeout`;
+  `server.Options.Limits` (zero: the defaults), so kira passes its assh.conf's.
+
+## Found along the way
+
+- `agent`'s `TestAgentSigns` fails in the workspace (`go.work`): x/crypto 0.59 (kira's)
+  refuses a certificate without principals; with aSSH's own 0.57 (`GOWORK=off`) it passes.
+  Not this branch's; to fix with the x/crypto move.
+
+---
+
 # PLAN: `ca remove` removes a CA variable it cannot read
 
 Status: **done**, `go test ./...` passes.
