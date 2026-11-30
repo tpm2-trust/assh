@@ -1,3 +1,37 @@
+# PLAN: the Strix workflow runs
+
+Status: **workflow changed**, simulated locally; waiting for the model and a run on GitHub.
+
+## Goal
+
+Run 41086407008 (workflow_dispatch on `feat/sec-p1`, 2026-10-30) failed in "Run Strix Security
+Scan" with exit 1. The workflow itself worked: Strix installed, Docker pulled
+`strix-sandbox:1.3.0`, the secrets were set, the scan started. 43 s in, the root agent died:
+
+    agents.exceptions.ModelRefusalError: Model refused to produce output:
+    Response withheld by the provider's content filter.
+
+The LLM provider behind `STRIX_LLM` filters penetration-test content; Strix (up to v1.8.0)
+does not handle a refusal and exits 1 (usestrix/strix#1295, #1528, open). The workflow matches
+the official example (docs.strix.ai/integrations/github-actions).
+
+## Steps
+
+- [ ] 1. The owner sets `STRIX_LLM` (and `LLM_API_KEY`) to a model whose provider does not
+      filter security testing (Strix's recommended list, README).
+- [x] 2. Scope explicit: PRs `--scope-mode diff --diff-base origin/<base_ref>`; manual runs
+      `--scope-mode full` (today `auto` diffs a manual run against `dev`).
+- [x] 3. Strix's console output into `strix_runs/console.log` (tee); the PR comment and the
+      step summary name a provider refusal as such, not as "did not complete".
+- [ ] 4. Checked: YAML parses, `bash -n`, the comment script compiles, the step run with a
+      fake `strix` (refusal, findings on a PR, clean). Open: actionlint (not allowed here),
+      a manual run (`gh workflow run`) on GitHub.
+
+## Open questions
+
+- Which model is in `STRIX_LLM` now (the secret cannot be read back), and which should it be?
+---
+
 # PLAN: `ca remove` removes a CA variable it cannot read
 
 Status: **done**, `go test ./...` passes.

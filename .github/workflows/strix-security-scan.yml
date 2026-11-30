@@ -56,15 +56,45 @@ jobs:
               github.event.inputs.scan_mode == 'deep' &&
               'high' || 'medium'
             }}
-          # Pull requests: quick, which Strix scopes to the changed files;
-          # manual runs: the chosen mode
-          SCAN_MODE: ${{ github.event.inputs.scan_mode || 'quick' }}
+          # Pull requests: quick, on the changed files against the base;
+          # manual runs: the chosen mode, on the whole tree
+          SCAN_MODE: ${{ inputs.scan_mode || 'quick' }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
         # Exit 0: no vulnerabilities, 1: error, 2: vulnerabilities found;
-        # anything but 0 fails the job
+        # anything but 0 fails the job. A provider's content filter ends
+        # Strix with exit 1 (ModelRefusalError): reported as a refusal.
         run: |
+          set -o pipefail
+          mkdir -p strix_runs
+          if [ "$EVENT" = pull_request ]; then
+            scope=(--scope-mode diff --diff-base "origin/$BASE_REF")
+          else
+            scope=(--scope-mode full)
+          fi
           code=0
-          strix -n -t ./ --scan-mode "$SCAN_MODE" || code=$?
+          strix -n -t ./ --scan-mode "$SCAN_MODE" "${scope[@]}" 2>&1 |
+            tee strix_runs/console.log || code=$?
+          refusal=false
+          if grep -q 'ModelRefusalError' strix_runs/console.log; then
+            refusal=true
+          fi
           echo "exit=$code" >> "$GITHUB_OUTPUT"
+          echo "refusal=$refusal" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Strix: exit $code"
+            if [ "$refusal" = true ]; then
+              echo
+              echo "The model's provider refused (content filter)."
+              echo "Set STRIX_LLM to a model that allows security testing."
+            fi
+            if [ "$code" = 1 ]; then
+              echo
+              echo '```'
+              sed 's/\x1b\[[0-9;]*m//g' strix_runs/console.log | tail -n 20
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           exit "$code"
 
       - name: Upload Strix Results
@@ -74,19 +104,25 @@ jobs:
           name: strix-security-report
           path: strix_runs/
           retention-days: 30
+          if-no-files-found: warn
 
       - name: Comment on PR with Results
         if: always() && github.event_name == 'pull_request'
         uses: actions/github-script@v9
         env:
           SCAN_EXIT: ${{ steps.scan.outputs.exit }}
+          SCAN_REFUSAL: ${{ steps.scan.outputs.refusal }}
         with:
           script: |
             const fs = require('fs');
 
             let comment = '## 🔒 Strix AI Penetration Test Results\n\n';
 
-            switch (process.env.SCAN_EXIT) {
+            if (process.env.SCAN_REFUSAL === 'true') {
+              comment += '⚠️ The model\'s provider refused (content filter); ';
+              comment += 'the scan did not complete. ';
+              comment += 'Set STRIX_LLM to a model that allows security testing.\n';
+            } else switch (process.env.SCAN_EXIT) {
               case '0':
                 comment += '✅ No vulnerabilities found.\n';
                 break;
