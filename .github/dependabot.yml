@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    # The golang.org/x modules included. The submodules are pins, moved by the
+    # workspace's ./pin, never by Dependabot: no gitsubmodule entry.
+
+  # The actions the workflows use: a major behind means the deprecated
+  # Node runtime, and the warning in every job's log.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
