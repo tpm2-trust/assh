@@ -25,7 +25,7 @@ func serve(t *testing.T, key crypto.Signer, withCert bool) (agent.ExtendedAgent,
 	if withCert {
 		caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		ca, _ := ssh.NewSignerFromSigner(caKey)
-		cert = &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidBefore: ssh.CertTimeInfinity}
+		cert = &ssh.Certificate{Key: signer.PublicKey(), CertType: ssh.HostCert, ValidPrincipals: []string{"*"}, ValidBefore: ssh.CertTimeInfinity}
 		if err := cert.SignCert(rand.Reader, ca); err != nil {
 			t.Fatal(err)
 		}
