@@ -6,6 +6,10 @@ updates:
       interval: "daily"
     # The golang.org/x modules included. The submodules are pins, moved by the
     # workspace's ./pin, never by Dependabot: no gitsubmodule entry.
+    ignore:
+      # go-tpm is pinned by intent, one pseudo-version in every module of the
+      # workspace (they end up in one binary): moved by hand, in all at once.
+      - dependency-name: "github.com/google/go-tpm"
 
   # The actions the workflows use: a major behind means the deprecated
   # Node runtime, and the warning in every job's log.
