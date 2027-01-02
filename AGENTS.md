@@ -61,7 +61,7 @@ name is a change to them: build and test kira after one.
   nothing that the TPM does not check goes into a CA file.
 - **Every setting has a key in assh.conf** (`config`, `ASSH_*`), and a
   flag given wins over it. A new flag of how a CA, host key or server is
-  set up gets its key too, in `Config`, `set`, `Lines` and the README's
+  set up gets its key too, in `Config`, `set`, `Lines` and docs/CONFIGURATION.md's
   table. Nothing secret goes into it, and nothing in it is trusted.
 - **No backwards compatibility.** One file format, the current one
   (`hostkey.fileVersion`); another version is an error that says to
